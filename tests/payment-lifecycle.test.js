@@ -24,7 +24,7 @@ test("delegated manual-payment booking remains active while awaiting payment", (
   assert.equal(payments.requiresManualPayment(own, { success: true, orderId: "order-own", requiresManualPayment: true }), true);
   const waiting = payments.markAwaitingPayment(job, { success: true, orderId: "order-1", requiresManualPayment: true }, 321, 1_000_000);
   assert.equal(waiting.status, "awaiting_payment");
-  assert.equal(waiting.result.paymentTimeoutMinutes, 15);
+  assert.equal(waiting.result.paymentTimeoutSeconds, 900); // 无实测/无配置场馆默认 15 分钟(秒)
   assert.equal(jobs.listJobs().some((item) => item.id === job.id), true);
   assert.equal(jobs.listHistoryForUser("owner").length, 0);
 });
