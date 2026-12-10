@@ -16,11 +16,27 @@ const polling = new Set();
 const lastPolledAt = new Map();
 const lastStatusCheckedAt = new Map();
 
-// 支付窗口按场馆: 部分场馆(如 crland)约 6 分钟自动取消未付订单, 全局 15 分钟会迟到 9 分钟才判失败
-function paymentTimeoutMinutes(job) {
-  const venue = getVenue(job.venueId);
-  const minutes = Number(venue?.meta?.raw?.paymentTimeoutMinutes);
-  return Number.isFinite(minutes) && minutes > 0 ? minutes : PAYMENT_TIMEOUT_MINUTES;
+// 支付窗口按场馆: 优先用实测值(paymentWindowObserved.minSeconds, 由 observePaymentWindow 回写 yml——
+// 场馆真实释放节奏), +10s 缓冲防临界付款误判; 无实测时用 yml paymentTimeoutMinutes 手动配置。
+// 通知与前端展示均从 paymentExpiresAt 实时换算, 精确到秒, 不再是统一的默认分钟数
+function paymentWindowMs(job) {
+  const raw = getVenue(job.venueId)?.meta?.raw || {};
+  const observed = Number(raw.paymentWindowObserved?.minSeconds);
+  if (Number.isFinite(observed) && observed > 0) return (observed + 10) * 1000;
+  const minutes = Number(raw.paymentTimeoutMinutes);
+  return (Number.isFinite(minutes) && minutes > 0 ? minutes : PAYMENT_TIMEOUT_MINUTES) * 60000;
+}
+
+// 实测支付窗口: 场馆主动释放场次/取消订单的时刻(自下单起算), 经适配器 savePaymentWindow 契约回写 yml
+// (paymentWindowObserved 取历史最小值——检测延迟只会让观测偏大, 最小值最接近真实窗口)。
+// 超时判定(我们自己设的窗口)不算观测, 只记场馆主动行为
+function observePaymentWindow(job, now) {
+  try {
+    const venue = getVenue(job.venueId);
+    if (typeof venue?.savePaymentWindow !== "function") return;
+    const seconds = Math.round(paymentElapsedMs(job, now) / 1000);
+    if (seconds > 0) venue.savePaymentWindow({ seconds });
+  } catch { /* 非关键路径 */ }
 }
 
 // 适配器支付状态契约: paid(订单完成, 自动确认成功) / cancelled(场馆已取消, 立即判失败) / pending / null(不支持或查询失败)
@@ -37,9 +53,8 @@ export function requiresManualPayment(job, result) {
 }
 
 export function markAwaitingPayment(job, result, elapsedMs, now = Date.now()) {
-  const timeoutMinutes = paymentTimeoutMinutes(job);
-  const timeoutMs = timeoutMinutes * 60 * 1000;
-  return updateJob(job.id, { status: "awaiting_payment", result: { ...result, success: null, message: "订单已创建，等待本人微信支付", elapsedMs, paymentStatus: "pending", paymentStartedAt: new Date(now).toISOString(), paymentExpiresAt: new Date(now + timeoutMs).toISOString(), paymentTimeoutMinutes: timeoutMinutes } });
+  const timeoutMs = paymentWindowMs(job);
+  return updateJob(job.id, { status: "awaiting_payment", result: { ...result, success: null, message: "订单已创建，等待本人微信支付", elapsedMs, paymentStatus: "pending", paymentStartedAt: new Date(now).toISOString(), paymentExpiresAt: new Date(now + timeoutMs).toISOString(), paymentTimeoutSeconds: Math.round(timeoutMs / 1000) } });
 }
 
 export function finishPayment(jobId, now = Date.now()) {
@@ -181,7 +196,8 @@ async function attemptRebookAfterRelease(job, now) {
   if (venue?.meta?.raw?.rebookOnPaymentRelease !== true) return false;
   if (typeof venue.grab !== "function" || typeof venue.listSlots !== "function") return false;
   const rebookCount = Number(job.result?.rebookCount) || 0;
-  if (rebookCount >= 1) return false; // 已重订过仍超时 → 正常失败, 不再循环
+  const maxRebook = Math.max(1, Number(venue.meta?.raw?.rebookMaxCount) || 1); // yml 可配, 默认 1
+  if (rebookCount >= maxRebook) return false; // 已达重订上限 → 正常失败, 不再循环
   const cred = getCredential(job.venueId, job.userId);
   if (!cred) return false;
   // 重订前再查一次场次可约性(释放检测与重订之间可能被别人抢走)
@@ -233,6 +249,7 @@ export async function pollAwaitingPayments(now = Date.now()) {
           continue;
         }
         if (paymentState === "cancelled") {
+          observePaymentWindow(job, now); // 场馆主动取消: 实测窗口回写
           const baseMessage = `场馆已取消订单（未在支付窗口内完成付款）`;
           if (fallbackEnabled(job)) { await fallbackBalanceBooking(job, baseMessage, now); continue; }
           if (await attemptRebookAfterRelease(job, now)) continue;
@@ -243,6 +260,7 @@ export async function pollAwaitingPayments(now = Date.now()) {
       }
       const slots = await venue.listSlots({ date: job.target?.date }, getCredential(job.venueId, job.userId));
       if (targetSlotsAvailable(job.target, slots)) {
+        observePaymentWindow(job, now); // 场次被场馆释放(重新可约): 实测窗口回写
         if (fallbackEnabled(job)) await fallbackBalanceBooking(job, releasedBaseMessage(job, now), now);
         else if (await attemptRebookAfterRelease(job, now)) { /* 已重订进入新待支付窗口 */ }
         else failReleasedPayment(job.id, now);

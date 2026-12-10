@@ -282,8 +282,25 @@ export function createCrlandAdapter(cfg, options = {}) {
     return fresh.releaseRetry.fastRetry;
   }
 
+  // 实测支付窗口回写(paymentLifecycle 契约): 场馆主动释放/取消的时刻回写 yml paymentWindowObserved,
+  // 取历史最小值(检测延迟只会让观测偏大); 下一单窗口优先采用实测值(+10s 缓冲), 通知显示精确到秒
+  function savePaymentWindow({ seconds }) {
+    if (!venueFile || !Number.isFinite(seconds) || seconds <= 0) return null;
+    const fresh = yaml.load(fs.readFileSync(venueFile, "utf8"));
+    const cur = Number(fresh.paymentWindowObserved?.minSeconds);
+    fresh.paymentWindowObserved = {
+      minSeconds: Number.isFinite(cur) && cur > 0 ? Math.min(cur, seconds) : seconds,
+      samples: (Number(fresh.paymentWindowObserved?.samples) || 0) + 1,
+      observedAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(venueFile, yaml.dump(fresh, { lineWidth: -1, noRefs: true }), "utf8");
+    cfg.paymentWindowObserved = fresh.paymentWindowObserved;
+    meta.raw.paymentWindowObserved = fresh.paymentWindowObserved;
+    return fresh.paymentWindowObserved;
+  }
+
   return {
-    meta, riskProfile, ready, grab, listSlots, cancelBooking, checkPaymentStatus, listMyBookings, classifyGrabResult, riskProbe, buildGrabRequest, fireGrab, saveRetryCalibration, failureReasons,
+    meta, riskProfile, ready, grab, listSlots, cancelBooking, checkPaymentStatus, listMyBookings, classifyGrabResult, riskProbe, buildGrabRequest, fireGrab, saveRetryCalibration, savePaymentWindow, failureReasons,
     payments: { wechat: "wxMini" },
   };
 }

@@ -82,7 +82,10 @@ courts:                   # 场地清单(前端场地选择/统计/下单 courtU
 targetCostOptional: true  # 可选, 声明后前端"场次总价"可留空。适用于下单请求不带金额的场馆(如 crland 场馆按场次实际计价);
                           # 未声明的场馆(如银豹 combinationPayments.cost 必填)价格必填
 paymentTimeoutMinutes: 6  # 可选, 微信扫码类场馆的支付窗口分钟数(超时场馆自动取消), 系统超时判定对齐该窗口
-rebookOnPaymentRelease: true # 可选, 忘记付款自动重订: 支付窗口结束但场次仍可约时, 同凭证原目标自动重新下单一次(每任务限 1 次), 再给一次付款机会
+rebookOnPaymentRelease: true # 可选, 忘记付款自动重订: 支付窗口结束但场次仍可约时, 同凭证原目标自动重新下单, 再给一次付款机会
+rebookMaxCount: 1            # 可选, 每任务最多自动重订次数(默认 1)
+paymentWindowObserved:       # 系统自动写入(勿手改): 实测支付窗口(场馆主动释放/取消的时刻), 下一单窗口优先用该实测值
+  minSeconds: 360              # 历史最小观测秒数
 credentialSchema:         # 凭证字段声明, ingest/ CourtCapture 按此组装存储
   - key: Authori-zation   # 上游凭证 header 名(区分大小写按实际)
     label: 登录令牌        # 前端展示

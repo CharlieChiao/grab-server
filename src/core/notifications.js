@@ -74,9 +74,18 @@ const EVENTS = {
         : "预约失败");
       const amount = Number(target.ext?.totalCost || target.cost || first.cost || 0);
       const message = String(job.result?.message || "").slice(0, 100);
+      // 待付款事件附精确倒计时(从实测窗口 paymentExpiresAt 实时换算, 各场馆用各自真实节奏而非统一默认)
+      let countdown = "";
+      if (outcome === "待本人付款" && job.status === "awaiting_payment") {
+        const expiresAt = Date.parse(job.result?.paymentExpiresAt || "");
+        if (Number.isFinite(expiresAt)) {
+          const remainSec = Math.max(0, Math.round((expiresAt - Date.now()) / 1000));
+          countdown = remainSec > 90 ? `\n请在约 ${Math.round(remainSec / 60)} 分钟内完成支付` : `\n请抓紧: 仅剩 ${remainSec} 秒!`;
+        }
+      }
       return {
         title: `抢订${outcome}`,
-        body: `${activity} · ¥${amount.toFixed(2)}\n${message}`,
+        body: `${activity} · ¥${amount.toFixed(2)}\n${message}${countdown}`,
         group: String(job.venueId || "任务"),
         // 待付款事件用 critical 级穿透勿扰/静音(需 iOS 授权关键警报), 紧急铃声统一 anticipate
         ...(outcome === "待本人付款" ? { sound: URGENT_SOUND, critical: true } : {}),

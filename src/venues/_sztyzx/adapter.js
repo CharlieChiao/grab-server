@@ -10,9 +10,12 @@
  *   POST /module-order/order/app/list                  我的订单(登录探活/预约管理)
  */
 import { Pool } from "undici";
+import fs from "node:fs";
+import yaml from "js-yaml";
 
 export function createSztyzxAdapter(cfg, options = {}) {
   const B = cfg.backend;
+  const venueFile = options.venueFile; // savePaymentWindow 回写配置用
   const APP = String(B.applicationId ?? "4");
   const sportscatName = B.sportscatName || "网球";
 
@@ -253,8 +256,25 @@ export function createSztyzxAdapter(cfg, options = {}) {
     ],
   };
 
+  // 实测支付窗口回写(paymentLifecycle 契约): 场馆主动释放/取消时刻回写 yml paymentWindowObserved(取历史最小值),
+  // 下一单窗口优先采用实测值(+10s 缓冲), 通知显示精确到秒
+  function savePaymentWindow({ seconds }) {
+    if (!venueFile || !Number.isFinite(seconds) || seconds <= 0) return null;
+    const fresh = yaml.load(fs.readFileSync(venueFile, "utf8"));
+    const cur = Number(fresh.paymentWindowObserved?.minSeconds);
+    fresh.paymentWindowObserved = {
+      minSeconds: Number.isFinite(cur) && cur > 0 ? Math.min(cur, seconds) : seconds,
+      samples: (Number(fresh.paymentWindowObserved?.samples) || 0) + 1,
+      observedAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(venueFile, yaml.dump(fresh, { lineWidth: -1, noRefs: true }), "utf8");
+    cfg.paymentWindowObserved = fresh.paymentWindowObserved;
+    meta.raw.paymentWindowObserved = fresh.paymentWindowObserved;
+    return fresh.paymentWindowObserved;
+  }
+
   return {
-    meta, riskProfile, ready, grab, listSlots, checkPaymentStatus, listMyBookings, riskProbe, buildGrabRequest, fireGrab, failureReasons,
+    meta, riskProfile, ready, grab, listSlots, checkPaymentStatus, listMyBookings, riskProbe, buildGrabRequest, fireGrab, savePaymentWindow, failureReasons,
     payments: { wechat: "wxpay" }, // 仅微信扫码支付(order/add 不带支付方式, 订单生成后扫码)
   };
 }

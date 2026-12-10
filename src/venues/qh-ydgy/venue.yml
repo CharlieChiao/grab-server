@@ -29,8 +29,9 @@ bookingHours:
 targetCostOptional: true
 # payLatestTime = 下单时刻 + 10 分钟, 超时场馆自动取消订单并释放场次
 paymentTimeoutMinutes: 10
-# 忘记付款自动重订: 支付窗口结束但场次仍可约时, 用同凭证原目标自动重新下单一次(每任务限 1 次), 再给一次付款机会
+# 忘记付款自动重订: 支付窗口结束但场次仍可约时, 用同凭证原目标自动重新下单(每任务限 rebookMaxCount 次), 再给付款机会
 rebookOnPaymentRelease: true
+rebookMaxCount: 1            # 每任务最多自动重订次数(默认 1)
 releaseRetry:
   unavailableGraceMs: 15000
   defaultMinIntervalMs: 2000
