@@ -81,6 +81,8 @@ courts:                   # 场地清单(前端场地选择/统计/下单 courtU
     uid: '119'            # 上游场地唯一标识(字符串), 下单与 slot 匹配的关键
 targetCostOptional: true  # 可选, 声明后前端"场次总价"可留空。适用于下单请求不带金额的场馆(如 crland 场馆按场次实际计价);
                           # 未声明的场馆(如银豹 combinationPayments.cost 必填)价格必填
+paymentTimeoutMinutes: 6  # 可选, 微信扫码类场馆的支付窗口分钟数(超时场馆自动取消), 系统超时判定对齐该窗口
+rebookOnPaymentRelease: true # 可选, 忘记付款自动重订: 支付窗口结束但场次仍可约时, 同凭证原目标自动重新下单一次(每任务限 1 次), 再给一次付款机会
 credentialSchema:         # 凭证字段声明, ingest/ CourtCapture 按此组装存储
   - key: Authori-zation   # 上游凭证 header 名(区分大小写按实际)
     label: 登录令牌        # 前端展示

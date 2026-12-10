@@ -8,6 +8,7 @@
  *        适配器无需逐字段手工抄写(backend/capture 等敏感段只保留在 raw)
  *        targetCostOptional:true — yml 声明项: 下单请求不带金额(场馆按场次实际计价, 如 crland), 前端"场次总价"放行留空;
  *        未声明的球场(如银豹 combinationPayments.cost)下单必须带金额, 价格必填
+ *        rebookOnPaymentRelease:true — yml 声明项: 忘记付款自动重订(支付窗口结束但场次仍可约时同凭证原目标重新下单, 每任务限 1 次)
  *  可选: listSlots(query,cred)→[{uid,court,begin,canAppoint,cost}] 场次查询
  *        slot 须归一化到该形状(cost=场次价格, 供参考价/释放轮询复用)
  *        classifyGrabResult(result) 风控分类 / preheat / buildGrabRequest+fireGrab 精度优化

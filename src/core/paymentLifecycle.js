@@ -172,6 +172,46 @@ function releasedBaseMessage(job, now) {
   return `场次已释放，判定支付失败（实际等待 ${formatWait(paymentElapsedMs(job, now))}）`;
 }
 
+// 支付超时/场次释放后自动重订(yml: rebookOnPaymentRelease: true): 忘记付款是最常见的失败场景,
+// 场次被释放且此刻仍可约时用同一凭证原目标重新下单, 给第二次付款机会(每任务最多 1 次, 防死循环)。
+// 兜底(次卡/余额)优先于重订: 兜底=确定订到, 重订=再等一次微信付款。
+// 返回 true 表示已重订(任务进入新的待支付窗口, 调用方跳过失败终结); false 表示不适用/重订失败, 走正常失败。
+async function attemptRebookAfterRelease(job, now) {
+  const venue = getVenue(job.venueId);
+  if (venue?.meta?.raw?.rebookOnPaymentRelease !== true) return false;
+  if (typeof venue.grab !== "function" || typeof venue.listSlots !== "function") return false;
+  const rebookCount = Number(job.result?.rebookCount) || 0;
+  if (rebookCount >= 1) return false; // 已重订过仍超时 → 正常失败, 不再循环
+  const cred = getCredential(job.venueId, job.userId);
+  if (!cred) return false;
+  // 重订前再查一次场次可约性(释放检测与重订之间可能被别人抢走)
+  let available = false;
+  try { available = targetSlotsAvailable(job.target, await venue.listSlots({ date: job.target?.date }, cred)); } catch { return false; }
+  if (!available) return false;
+  console.log(`[payment-rebook] job=${job.id} 支付窗口结束但场次仍可约, 自动重新下单(第 ${rebookCount + 1} 次)`);
+  let result;
+  try {
+    const baseProfile = venue.riskProfile || {};
+    const profile = { ...baseProfile, scopeKey: `${baseProfile.scopeKey || job.venueId}:${job.userId}` };
+    result = await enqueueBooking(job.venueId, profile, async () => venue.grab(job.target, cred));
+  } catch (error) { result = { success: false, message: String(error?.message || error) }; }
+  if (result?.success !== true) {
+    console.warn(`[payment-rebook] job=${job.id} 重订失败: ${String(result?.message || "").slice(0, 120)}`);
+    return false;
+  }
+  const rebookedAt = new Date(now).toISOString();
+  if (requiresManualPayment(job, result)) {
+    // 重新进入待支付窗口, 通知会以"待本人付款"(critical 级铃声)再次推送
+    const awaiting = markAwaitingPayment(job, { ...result, rebookCount: rebookCount + 1, rebookedAt, message: `${result.message}（上次未付款已自动重新下单，这是第二次机会，请尽快支付）` }, Number(result.elapsedMs) || 0, now);
+    if (awaiting) console.log(`[payment-rebook] job=${job.id} 重订成功, 新订单 ${result.orderId}, 进入第二轮待支付窗口`);
+    return !!awaiting;
+  }
+  // 即时完成型成功(如余额单): 直接确认终结
+  const completed = updateJob(job.id, { status: "done", result: { ...result, rebookCount: rebookCount + 1, rebookedAt, message: `${result.message}（上次未付款已自动重新下单）` } });
+  if (completed) finishAndArchive(completed);
+  return true;
+}
+
 // 1s 轮询检测目标场次是否重新可约(=订单已释放): 提前触发兜底或失败, 不必等满 15 分钟
 export async function pollAwaitingPayments(now = Date.now()) {
   for (const job of listJobs()) {
@@ -195,6 +235,7 @@ export async function pollAwaitingPayments(now = Date.now()) {
         if (paymentState === "cancelled") {
           const baseMessage = `场馆已取消订单（未在支付窗口内完成付款）`;
           if (fallbackEnabled(job)) { await fallbackBalanceBooking(job, baseMessage, now); continue; }
+          if (await attemptRebookAfterRelease(job, now)) continue;
           const cancelled = updateJob(job.id, { status: "failed", result: { ...job.result, success: false, message: baseMessage, paymentStatus: "released", paymentElapsedMs: paymentElapsedMs(job, now) } });
           if (cancelled) { notifyJobResult(cancelled).catch(() => {}); archiveJob(cancelled.id); finalizeAndRepeatGroup(cancelled.groupUid); }
           continue;
@@ -203,6 +244,7 @@ export async function pollAwaitingPayments(now = Date.now()) {
       const slots = await venue.listSlots({ date: job.target?.date }, getCredential(job.venueId, job.userId));
       if (targetSlotsAvailable(job.target, slots)) {
         if (fallbackEnabled(job)) await fallbackBalanceBooking(job, releasedBaseMessage(job, now), now);
+        else if (await attemptRebookAfterRelease(job, now)) { /* 已重订进入新待支付窗口 */ }
         else failReleasedPayment(job.id, now);
       }
     } catch (error) {
@@ -275,6 +317,7 @@ export async function expireAwaitingPayments(now = Date.now()) {
     }
     const baseMessage = `支付超时（实际等待 ${formatWait(paymentElapsedMs(job, now))} 未完成付款）`;
     if (fallbackEnabled(job)) { await fallbackBalanceBooking(job, baseMessage, now); continue; }
+    if (await attemptRebookAfterRelease(job, now)) continue;
     const completed = updateJob(job.id, { status: "failed", result: { ...job.result, success: false, message: baseMessage, paymentStatus: "timeout", paymentElapsedMs: paymentElapsedMs(job, now), paymentTimedOutAt: new Date(now).toISOString() } });
     if (completed) { expired.push(completed); finishAndArchive(completed); }
   }

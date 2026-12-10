@@ -26,6 +26,8 @@ bookingHours:
 targetCostOptional: true
 # 待支付窗口: 场馆约 6 分钟自动取消未付款订单(实测 09:00 下单 09:06:01 取消), 系统超时判定对齐该窗口
 paymentTimeoutMinutes: 6
+# 忘记付款自动重订: 支付窗口结束但场次仍可约时, 用同凭证原目标自动重新下单一次(每任务限 1 次), 再给一次付款机会
+rebookOnPaymentRelease: true
 refundPolicy:
   nonRefundableHours: 24
 releaseRetry:
